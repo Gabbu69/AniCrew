@@ -4,6 +4,7 @@ import {
   createJob,
   updateJob,
   confirmed,
+  openPlaces,
   arrived,
   forViewer,
 } from "../lib/harvest.ts";
@@ -52,7 +53,9 @@ test("two crews fill eight places; excess and stale acceptances do not overbook"
     c = b.offer("C", 3),
     d = b.offer("D", 4),
     rev = b.job.revision;
+  assert.equal(openPlaces(b.job), 8);
   b.change("farmer", "accept", { offerId: a });
+  assert.equal(openPlaces(forViewer(b.job, "C")), 3);
   assert.throws(
     () => b.change("farmer", "accept", { offerId: c, revision: rev }),
     /stale/,
@@ -60,8 +63,9 @@ test("two crews fill eight places; excess and stale acceptances do not overbook"
   assert.throws(() => b.change("farmer", "accept", { offerId: d }), /capacity/);
   b.change("farmer", "accept", { offerId: c });
   assert.equal(confirmed(b.job), 8);
-  b.change("A", "withdraw", { offerId: a });
-  assert.equal(b.job.need - confirmed(b.job), 5);
+  assert.equal(openPlaces(b.job), 0);
+  b.change("C", "withdraw", { offerId: c });
+  assert.equal(openPlaces(b.job), 3);
 });
 test("a new date releases slots and differentiates approved and pending offers", () => {
   const b = booking(),
@@ -70,6 +74,7 @@ test("a new date releases slots and differentiates approved and pending offers",
   b.change("farmer", "accept", { offerId: a });
   b.change("farmer", "delay", { date: "2026-12-03" });
   assert.equal(confirmed(b.job), 0);
+  assert.equal(openPlaces(b.job), 8);
   b.change("A", "reconfirm", { offerId: a });
   assert.equal(confirmed(b.job), 5);
   b.change("C", "reconfirm", { offerId: c });

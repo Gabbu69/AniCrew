@@ -618,7 +618,7 @@ input[readonly] {
 }
 .numbers {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   padding: 15px;
   background: #f1f5e9;
   border-radius: 10px;
@@ -634,6 +634,63 @@ input[readonly] {
 }
 .numbers small {
   color: var(--muted);
+}
+.harvest-slip {
+  display: none;
+}
+@media screen and (max-width: 440px) {
+  .numbers {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.6rem;
+  }
+}
+@media print {
+  body:has(> .harvest-slip) {
+    background: white;
+    color: black;
+  }
+  body:has(> .harvest-slip) > :not(.harvest-slip),
+  body:has(> .harvest-slip) dialog,
+  body:has(> .harvest-slip) dialog::backdrop {
+    display: none !important;
+  }
+  .harvest-slip {
+    display: block;
+    max-width: 180mm;
+    margin: 0 auto;
+    overflow-wrap: anywhere;
+    font-size: 11pt;
+    --muted: #333;
+  }
+  .harvest-slip header,
+  .harvest-slip .numbers,
+  .harvest-slip dl > div,
+  .harvest-slip li {
+    break-inside: avoid;
+  }
+  .harvest-slip h1 {
+    font-size: 24pt;
+    margin: 4pt 0;
+  }
+  .harvest-slip h2 {
+    font-size: 16pt;
+    break-after: avoid;
+  }
+  .harvest-slip .numbers {
+    border: 1px solid #777;
+    background: none;
+    padding: 6pt;
+  }
+  .harvest-slip ul {
+    margin: 4pt 0;
+    padding-inline-start: 18pt;
+  }
+  .slip-reference {
+    border-top: 1px solid #777;
+    break-inside: avoid;
+    padding-top: 4pt;
+    font-size: 10pt;
+  }
 }
 dl {
   margin: 12px 0;

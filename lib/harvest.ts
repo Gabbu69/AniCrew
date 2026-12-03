@@ -69,6 +69,7 @@ export const confirmed = (j: Job) =>
   );
 export const arrived = (j: Job) =>
   j.offers.reduce((sum, o) => sum + (o.arrived ?? 0), 0);
+export const openPlaces = (j: Job) => j.need - confirmed(j);
 export function createJob(
   v: Input,
   actor: string,
@@ -138,7 +139,7 @@ export function updateJob(
         "duplicate",
       );
       const count = num(v.count, 1, j.need);
-      check(count <= j.need - confirmed(j), "capacity");
+      check(count <= openPlaces(j), "capacity");
       j.offers.push({
         id: crypto.randomUUID(),
         leader: actor,
@@ -155,7 +156,7 @@ export function updateJob(
         case "decline":
           check(farmer && offer.status === "pending", "permission");
           if (v.action === "accept") {
-            check(offer.count <= j.need - confirmed(j), "capacity");
+            check(offer.count <= openPlaces(j), "capacity");
             offer.status = "confirmed";
           } else offer.status = "declined";
           break;
@@ -174,7 +175,7 @@ export function updateJob(
             "permission",
           );
           if (offer.status === "reconfirm") {
-            check(offer.count <= j.need - confirmed(j), "capacity");
+            check(offer.count <= openPlaces(j), "capacity");
             offer.status = offer.approvedBeforeDelay ? "confirmed" : "pending";
             delete offer.approvedBeforeDelay;
           }

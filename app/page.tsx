@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { createPortal, flushSync } from "react-dom";
 import {
   Wheat,
   LayoutDashboard,
@@ -18,6 +19,7 @@ import {
   Inbox,
   Sun,
   Share2,
+  Printer,
   CloudRain,
   SlidersHorizontal,
   Leaf,
@@ -25,7 +27,7 @@ import {
 import {
   day,
   confirmed,
-  arrived,
+  openPlaces,
   createJob,
   updateJob,
   forViewer,
@@ -35,6 +37,7 @@ import {
 } from "@/lib/harvest";
 import { sampleJobs } from "@/lib/sample";
 import { Modal, JobForm, Attendance, displayDate, clock } from "./ui";
+import { BookingDetails, HarvestSlip } from "./booking-details";
 
 type Page = "board" | "harvests" | "offers";
 type Pane = "post" | "detail" | "workspace" | null;
@@ -87,6 +90,14 @@ const messages: Record<string, [string, string]> = {
     "Couldn’t reach the board. Check your connection and retry.",
     "Hindi maabot ang talaan. Suriin ang koneksyon at subukang muli.",
   ],
+  slipOffline: [
+    "Couldn’t refresh this booking for printing. Check your connection and retry.",
+    "Hindi ma-refresh ang booking para sa pag-print. Suriin ang koneksyon at subukang muli.",
+  ],
+  printUnavailable: [
+    "Printing is unavailable in this browser. Open the booking in a browser that supports printing.",
+    "Hindi magagamit ang pag-print sa browser na ito. Buksan ang booking sa browser na may pag-print.",
+  ],
 };
 const statuses: Record<Offer["status"], [string, string]> = {
   pending: ["Pending", "Naghihintay"],
@@ -120,9 +131,16 @@ export default function Home() {
     [notice, setNotice] = useState(""),
     [place, setPlace] = useState(""),
     [date, setDate] = useState("");
-  const [shareText, setShareText] = useState(""),
+  const [showShareText, setShowShareText] = useState(false),
     guard = useRef(false),
+    boardRead = useRef(0),
     postId = useRef("");
+  const [slip, setSlip] = useState<{ job: Job; printedAt: Date } | null>(null);
+  useEffect(() => {
+    const clearSlip = () => setSlip(null);
+    window.addEventListener("afterprint", clearSlip);
+    return () => window.removeEventListener("afterprint", clearSlip);
+  }, []);
   const t = (en: string, tl: string) => (fil ? tl : en),
     today = day(),
     farmer = role === "farmer",
@@ -161,11 +179,16 @@ export default function Home() {
     } catch {}
   }, [ready, fil, sample, role, leader, demo]);
   async function fetchBoard() {
+    const read = ++boardRead.current;
     const res = await fetch("/api/board", { cache: "no-store" });
     if (!res.ok) throw Error("offline");
     const data = (await res.json()) as { jobs: Job[] };
-    setLive(data.jobs);
-    setLoaded(true);
+    // An older poll may finish after a new read or a successful booking update.
+    if (read === boardRead.current) {
+      setLive(data.jobs);
+      setLoaded(true);
+    }
+    return data.jobs;
   }
   useEffect(() => {
     if (!ready || sample) return;
@@ -175,7 +198,7 @@ export default function Home() {
         await fetchBoard();
         if (active) setError((v) => (v === "offline" ? "" : v));
       } catch {
-        if (active) setError("offline");
+        if (active) setError((v) => v === "slipOffline" ? v : "offline");
       }
     }
     void sync();
@@ -217,10 +240,11 @@ export default function Home() {
   function close() {
     setNotice("");
     if (guard.current) return;
+    setSlip(null);
     setPane(null);
     setSub("");
     setError("");
-    setShareText("");
+    setShowShareText(false);
     if (new URLSearchParams(location.search).has("harvest"))
       history.replaceState(null, "", location.pathname);
   }
@@ -229,7 +253,7 @@ export default function Home() {
     setSub("");
     setError("");
     setNotice("");
-    setShareText("");
+    setShowShareText(false);
     setPane("detail");
   }
   function navigate(p: Page) {
@@ -289,6 +313,7 @@ export default function Home() {
             await fetchBoard();
           throw Error(out.error || "offline");
         }
+        ++boardRead.current;
         setLive((old) => [out.job, ...old.filter((j) => j.id !== id)]);
       }
       setSelected(id);
@@ -303,26 +328,23 @@ export default function Home() {
       setBusy(false);
     }
   }
-  async function share(j: Job) {
-    const text =
-      title(j) +
-      " · " +
-      j.barangay +
-      " · " +
-      dt(j.date) +
-      " · " +
-      clock(j.time) +
-      " · ₱" +
-      j.pay +
-      "/" +
-      t("worker/day", "tao/araw") +
-      " · " +
-      j.meeting;
+  function shareBody(j: Job) {
+    const terms = [
+      title(j), j.barangay, dt(j.date), clock(j.time),
+      "₱" + j.pay + "/" + t("worker/day", "tao/araw"), j.meeting,
+    ].join(" · ");
+    const counts = [
+      confirmed(j) + " " + t("confirmed", "kumpirmado"),
+      openPlaces(j) + " " + t("open", "bakante"),
+    ].join(" · ");
+    const text = terms + "\n" + counts;
+    if (sample) return t("Sample booking · ", "Halimbawang booking · ") + text;
     const url = new URL("/", location.origin);
     url.searchParams.set("harvest", j.id);
-    const body = sample
-      ? t("Sample booking · ", "Halimbawang booking · ") + text
-      : text + "\n" + url.href;
+    return text + "\n" + url.href;
+  }
+  async function share(j: Job) {
+    const body = shareBody(j);
     try {
       if (navigator.share) {
         await navigator.share({ text: body });
@@ -336,7 +358,36 @@ export default function Home() {
         );
       }
     } catch (e) {
-      if ((e as Error).name !== "AbortError") setShareText(body);
+      if ((e as Error).name !== "AbortError") setShowShareText(true);
+    }
+  }
+  async function printSlip(j: Job) {
+    if (guard.current) return;
+    guard.current = true;
+    setBusy(true);
+    setError("");
+    setSlip(null);
+    try {
+      const current = sample
+        ? j
+        : (await fetchBoard()).find((item) => item.id === j.id);
+      if (!current) {
+        setError("missing");
+        return;
+      }
+      // The browser must see the complete slip in the DOM when printing starts.
+      flushSync(() => setSlip({ job: current, printedAt: new Date() }));
+      try {
+        window.print();
+      } catch {
+        setSlip(null);
+        setError("printUnavailable");
+      }
+    } catch {
+      setError("slipOffline");
+    } finally {
+      guard.current = false;
+      setBusy(false);
     }
   }
   const tabNames: Record<Page, string> = {
@@ -347,6 +398,11 @@ export default function Home() {
   const err = error && (
     <p className="feedback err" role="alert">
       {t(...(messages[error] || messages.offline))}{" "}
+      {error === "slipOffline" && job && (
+        <button disabled={busy} onClick={() => printSlip(job)}>
+          {t("Retry printing", "Subukang mag-print muli")}
+        </button>
+      )}
       {error === "offline" && (
         <button
           onClick={() => {
@@ -582,7 +638,7 @@ export default function Home() {
                 },
                 {
                   Icon: UserRoundPlus,
-                  n: future.reduce((s, j) => s + j.need - confirmed(j), 0),
+                  n: future.reduce((s, j) => s + openPlaces(j), 0),
                   label: t("Open worker slots", "Bakanteng puwesto"),
                   tone: "wheat",
                 },
@@ -798,55 +854,15 @@ export default function Home() {
                 <Wheat />
                 {t("Rice harvest", "Anihang palay")} · {job.barangay}
               </p>
-              <div className="numbers">
-                {[
-                  [job.need, t("Needed", "Kailangan")],
-                  [confirmed(job), t("Confirmed", "Kumpirmado")],
-                  [
-                    job.offers.some((o) => o.arrived !== null)
-                      ? arrived(job)
-                      : "—",
-                    t("Arrived", "Dumating"),
-                  ],
-                ].map(([n, l]) => (
-                  <div key={l}>
-                    <b>{n}</b>
-                    <small>{l}</small>
-                  </div>
-                ))}
-              </div>
-              <dl>
-                {[
-                  [
-                    t("Date & time", "Petsa at oras"),
-                    dt(job.date, {
-                      year: "numeric",
-                      month: "short",
-                      day: "numeric",
-                    }) +
-                      " · " +
-                      clock(job.time),
-                  ],
-                  [t("Meeting point", "Tagpuan"), job.meeting],
-                  [
-                    t("Pay per worker", "Sahod bawat tao"),
-                    "₱" +
-                      job.pay.toLocaleString() +
-                      " / " +
-                      t("day · paid directly", "araw · direktang bayad"),
-                  ],
-                  [t("Duties", "Gawain"), job.duties],
-                ].map(([k, v]) => (
-                  <div key={k}>
-                    <dt>{k}</dt>
-                    <dd>{v}</dd>
-                  </div>
-                ))}
-              </dl>
+              <BookingDetails job={job} fil={fil} t={t} />
               <div className="actions">
                 <button onClick={() => share(job)}>
                   <Share2 />
                   {t("Share booking", "Ibahagi")}
+                </button>
+                <button disabled={busy} onClick={() => printSlip(job)}>
+                  <Printer />
+                  {t("Print harvest slip", "I-print ang talaan ng anihan")}
                 </button>
                 {farmer &&
                   job.owner === "mine" &&
@@ -859,11 +875,11 @@ export default function Home() {
                     </button>
                   )}
               </div>
-              {shareText && (
+              {showShareText && (
                 <textarea
                   aria-label={t("Copy booking", "Kopyahin ang booking")}
                   readOnly
-                  value={shareText}
+                  value={shareBody(job)}
                   onFocus={(e) => e.currentTarget.select()}
                 />
               )}
@@ -934,7 +950,7 @@ export default function Home() {
                           <button
                             className="primary"
                             disabled={
-                              busy || o.count > job.need - confirmed(job)
+                              busy || o.count > openPlaces(job)
                             }
                             onClick={() =>
                               act({ action: "accept", offerId: o.id })
@@ -980,7 +996,7 @@ export default function Home() {
               {!farmer &&
                 job.owner !== "mine" &&
                 job.date >= today &&
-                confirmed(job) < job.need &&
+                openPlaces(job) > 0 &&
                 !job.offers.some(
                   (o) =>
                     o.leader === "mine" &&
@@ -1009,7 +1025,7 @@ export default function Home() {
                           required
                           type="number"
                           min="1"
-                          max={job.need - confirmed(job)}
+                          max={openPlaces(job)}
                         />
                       </label>
                     </div>
@@ -1051,6 +1067,10 @@ export default function Home() {
             </>
           )}
         </Modal>
+      )}
+      {slip && pane === "detail" && selected === slip.job.id && createPortal(
+        <HarvestSlip {...slip} title={title(slip.job)} sample={sample} fil={fil} t={t} />,
+        document.body,
       )}
     </>
   );
